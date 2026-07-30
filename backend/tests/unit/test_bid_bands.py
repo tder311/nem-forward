@@ -14,6 +14,7 @@ from app.bid_bands import (
     NEM_MPF,
     compute_bid_curves,
     compute_kink_grid,
+    forecast_kink_grid,
 )
 from app.optimiser import DispatchInputs
 
@@ -219,3 +220,73 @@ def test_kink_grid_filters_out_of_range_prices():
     interior = grid[1:-1]
     # Only the $50 cluster sits in [-200, 2000]; both centroids should land near it.
     assert all(-200 <= c <= 2000 for c in interior)
+
+
+# --------------------------------------------------------------------------- #
+# Forecast kink grid (charge-side resolution fix)
+# --------------------------------------------------------------------------- #
+
+
+def test_forecast_kink_grid_basic_properties():
+    """Sorted, no MPF/MPC anchors, within [min, max] of the series, right count."""
+    rng = np.random.default_rng(1)
+    prices = pd.Series(np.concatenate([
+        rng.normal(30, 3, 50),
+        rng.normal(70, 3, 50),
+        rng.normal(150, 5, 50),
+    ]))
+    grid = forecast_kink_grid(prices, n_bands=8)
+    assert grid == sorted(grid)
+    assert len(grid) == 8
+    # Allow 1 dollar of slack for whole-dollar rounding of the centroids.
+    assert min(grid) >= prices.min() - 1
+    assert max(grid) <= prices.max() + 1
+    assert NEM_MPF not in grid
+    assert NEM_MPC not in grid
+
+
+def test_forecast_kink_grid_dedupes_short_series():
+    """Fewer distinct values than n_bands -> return the distinct values directly."""
+    prices = pd.Series([40.0, 82.0, 82.0, 100.0])
+    grid = forecast_kink_grid(prices, n_bands=8)
+    assert grid == [40.0, 82.0, 100.0]
+
+
+def test_forecast_kink_grid_handles_constant_series():
+    prices = pd.Series([55.0, 55.0, 55.0])
+    grid = forecast_kink_grid(prices, n_bands=8)
+    assert grid == [55.0]
+
+
+# Bid-derived grid from the reported prod bug: kinks of actual generator
+# bids, with a hole between $41 and $89 exactly where BESS charge thresholds
+# live (RTE-adjusted breakeven vs a $100 peak sits at $85).
+BID_DERIVED_GRID = [-1000.0, -136.0, -64.0, -19.0, 41.0, 89.0, 143.0, 270.0, 568.0, 16600.0]
+
+
+def test_union_grid_reveals_charge_threshold_the_bid_grid_alone_misses():
+    """Charge breakeven vs a $100 peak at RTE=0.85 is $85 -- strictly between the
+    bid-kink grid's $41 and $89. The bid grid alone can't resolve it: it shows
+    charge_mw > 0 at $41 and 0 at $89, collapsing the true step to a flat $41
+    band. Forecast prices carry an actual $82 concentration (a common shoulder
+    price); its kink should land in the union grid and reveal charge_mw > 0
+    there -- resolution the bid-only grid never had.
+    """
+    prices = _prices([40.0, 82.0, 82.0, 82.0, 100.0])
+    inputs = DispatchInputs(power_mw=10, energy_mwh=20, eff_rt=0.85, cyclic=True)
+
+    bid_only = compute_bid_curves(
+        prices, inputs, horizon_intervals=1, price_grid=BID_DERIVED_GRID
+    )
+    bid_only_by_price = {p: c for (p, _d, c) in bid_only.curves[0].grid}
+    assert bid_only_by_price[89.0] == pytest.approx(0.0, abs=1e-6)
+
+    forecast_grid = forecast_kink_grid(prices, n_bands=8)
+    union_grid = sorted(set(BID_DERIVED_GRID) | set(forecast_grid))
+    assert 82.0 in union_grid  # the forecast-derived point the bid grid lacked
+
+    union = compute_bid_curves(
+        prices, inputs, horizon_intervals=1, price_grid=union_grid
+    )
+    union_by_price = {p: c for (p, _d, c) in union.curves[0].grid}
+    assert union_by_price[82.0] > 0.0

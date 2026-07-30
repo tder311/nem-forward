@@ -265,6 +265,35 @@ def compute_kink_grid(
     return [mpf] + centroids + [mpc]
 
 
+def forecast_kink_grid(prices: pd.Series, n_bands: int = 8) -> List[float]:
+    """Cluster the forecast price distribution into ``n_bands`` kinks.
+
+    Mirrors ``compute_kink_grid``'s 1-D clustering mechanics but applies them
+    to forecast prices instead of bid prices, and adds no MPF/MPC anchors
+    (the bid-derived grid already bookends the sweep). Meant to be unioned
+    with a bid-derived grid so the sweep gets resolution wherever forecast
+    prices concentrate, not just where generators bid.
+    """
+    if prices is None or len(prices) == 0:
+        return []
+
+    values = prices.dropna().to_numpy().astype(float)
+    if values.size == 0:
+        return []
+
+    unique_values = sorted(set(values.tolist()))
+    if len(unique_values) <= n_bands:
+        return [round(v, 1) for v in unique_values]
+
+    from sklearn.cluster import KMeans
+
+    X = values.reshape(-1, 1)
+    km = KMeans(n_clusters=n_bands, n_init=10, random_state=42)
+    km.fit(X)
+    centroids = sorted(float(c) for c in km.cluster_centers_.flatten())
+    return [round(c, 0) for c in centroids]
+
+
 async def derived_grid(db, region: str, lookback_days: int = 7) -> List[float]:
     """End-to-end: pull recent regional bids and return the kink-derived 10-band grid."""
     bids = await fetch_regional_bid_distribution(db, region, lookback_days)
