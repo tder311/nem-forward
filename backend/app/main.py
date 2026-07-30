@@ -23,7 +23,7 @@ from .forecaster import (
     train_and_save,
 )
 from .optimiser import DispatchInputs, optimise_dispatch
-from .bid_bands import compute_bid_curves, DEFAULT_PRICE_GRID, derived_grid
+from .bid_bands import compute_bid_curves, DEFAULT_PRICE_GRID, derived_grid, forecast_kink_grid
 import asyncio
 
 # Configure logging
@@ -398,6 +398,10 @@ async def bid_bands_endpoint(
             grid = await derived_grid(db, region, lookback_days)
             if len(grid) < 2:  # fallback if no bids returned
                 grid = list(DEFAULT_PRICE_GRID)
+            else:
+                # Bid kinks alone miss the charge side (generators rarely bid
+                # where BESS charge thresholds live); union in forecast kinks.
+                grid = sorted(set(grid) | set(forecast_kink_grid(prices)))
         else:
             grid = list(DEFAULT_PRICE_GRID)
 
