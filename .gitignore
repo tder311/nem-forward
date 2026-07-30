@@ -53,3 +53,6 @@ logs/
 # Trained model artifacts (ephemeral disk in deploy — see README)
 models/
 *.joblib
+
+# Local agent settings
+.claude/
