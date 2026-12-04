@@ -2,7 +2,7 @@
 PostgreSQL database layer for nem-forward.
 
 Reads ingestion-owned tables (pdpasa_data, stpasa_data, predispatch_price,
-price_data) — nem-ingestion owns their schema and every write. This app
+predispatch_is_price, price_data) — nem-ingestion owns their schema and every write. This app
 owns exactly one table, ``forecast_history`` (served-forecast persistence),
 and creates its DDL here.
 
@@ -132,15 +132,24 @@ class NEMDatabase:
             """, region, since)
         return [dict(row) for row in rows]
 
-    # ---- Predispatch queries (ingestion-owned predispatch_price) ----
+    # ---- Predispatch queries (ingestion-owned predispatch_price / predispatch_is_price) ----
 
     async def get_latest_predispatch_price(self, region: str) -> List[Dict[str, Any]]:
-        """Get the latest pre-dispatch run's RRP forecast for a region."""
+        """Get the latest PD7Day run's RRP forecast for a region."""
+        return await self._latest_region_price_run("predispatch_price", region)
+
+    async def get_latest_predispatch_is_price(self, region: str) -> List[Dict[str, Any]]:
+        """Get the latest 30-min PREDISPATCH run's RRP forecast for a region."""
+        return await self._latest_region_price_run("predispatch_is_price", region)
+
+    async def _latest_region_price_run(self, table: str, region: str) -> List[Dict[str, Any]]:
+        if table not in ("predispatch_price", "predispatch_is_price"):
+            raise ValueError(f"unknown pre-dispatch price table: {table}")
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch("""
-                SELECT * FROM predispatch_price
+            rows = await conn.fetch(f"""
+                SELECT * FROM {table}
                 WHERE regionid = $1
-                AND run_datetime = (SELECT MAX(run_datetime) FROM predispatch_price WHERE regionid = $1)
+                AND run_datetime = (SELECT MAX(run_datetime) FROM {table} WHERE regionid = $1)
                 ORDER BY interval_datetime ASC
             """, region)
         return [dict(row) for row in rows]

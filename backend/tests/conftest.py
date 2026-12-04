@@ -22,7 +22,7 @@ from app.database import NEMDatabase
 SCHEMA_SQL = (Path(__file__).parent / 'schema.sql').read_text()
 
 _TABLES_TO_TRUNCATE = (
-    "price_data, pdpasa_data, stpasa_data, predispatch_price, forecast_history"
+    "price_data, pdpasa_data, stpasa_data, predispatch_price, predispatch_is_price, forecast_history"
 )
 
 

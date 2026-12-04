@@ -135,8 +135,8 @@ async def insert_stpasa_data(db, df: pd.DataFrame) -> int:
     return len(records)
 
 
-async def insert_predispatch_price(db, df: pd.DataFrame) -> int:
-    """Insert PREDISPATCH region price (RRP) forecast rows."""
+async def insert_predispatch_price(db, df: pd.DataFrame, table: str = 'predispatch_price') -> int:
+    """Insert pre-dispatch region price (RRP) forecast rows (PD7Day by default)."""
     if df.empty:
         return 0
     records = []
@@ -151,8 +151,8 @@ async def insert_predispatch_price(db, df: pd.DataFrame) -> int:
         ))
 
     async with db._pool.acquire() as conn:
-        await conn.executemany("""
-            INSERT INTO predispatch_price (run_datetime, interval_datetime, regionid, rrp)
+        await conn.executemany(f"""
+            INSERT INTO {table} (run_datetime, interval_datetime, regionid, rrp)
             VALUES ($1, $2, $3, $4)
             ON CONFLICT (run_datetime, interval_datetime, regionid) DO UPDATE SET
                 rrp = EXCLUDED.rrp

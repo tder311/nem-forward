@@ -64,6 +64,17 @@ CREATE TABLE IF NOT EXISTS predispatch_price (
     UNIQUE(run_datetime, interval_datetime, regionid)
 );
 
+-- 30-min PREDISPATCH (PredispatchIS) RRP, one row per run x interval x region
+CREATE TABLE IF NOT EXISTS predispatch_is_price (
+    id BIGSERIAL PRIMARY KEY,
+    run_datetime TIMESTAMP NOT NULL,
+    interval_datetime TIMESTAMP NOT NULL,
+    regionid TEXT NOT NULL,
+    rrp REAL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(run_datetime, interval_datetime, regionid)
+);
+
 -- Served price-forecaster output, one row per serve x interval x region.
 -- This repo owns this table's DDL/migrations from here on.
 CREATE TABLE IF NOT EXISTS forecast_history (

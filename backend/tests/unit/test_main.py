@@ -180,3 +180,60 @@ class TestForecastStatusNaNMetrics:
         finally:
             main_module._training_state.clear()
             main_module._training_state.update(original)
+
+
+class TestPredispatchPricesEndpoint:
+    """GET /api/predispatch/prices serves PD7Day by default, 30-min PREDISPATCH on request."""
+
+    @staticmethod
+    def _mock_db():
+        from datetime import datetime
+        mock_db = MagicMock()
+        mock_db.get_latest_predispatch_price = AsyncMock(return_value=[
+            {"run_datetime": datetime(2026, 12, 4, 4, 0),
+             "interval_datetime": datetime(2026, 12, 4, 18, 30), "rrp": 17000.0}])
+        mock_db.get_latest_predispatch_is_price = AsyncMock(return_value=[
+            {"run_datetime": datetime(2026, 12, 4, 11, 30),
+             "interval_datetime": datetime(2026, 12, 4, 18, 30), "rrp": 1306.0}])
+        return mock_db
+
+    async def _get(self, params):
+        import app.main as main_module
+        mock_db = self._mock_db()
+        original_db = main_module.db
+        main_module.db = mock_db
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                return await client.get("/api/predispatch/prices", params=params), mock_db
+        finally:
+            main_module.db = original_db
+
+    @pytest.mark.asyncio
+    async def test_default_source_is_pd7day(self):
+        response, mock_db = await self._get({"region": "nsw1"})
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["source"] == "pd7day"
+        assert body["data"] == [{"interval_datetime": "2026-12-04T18:30:00", "rrp": 17000.0}]
+        mock_db.get_latest_predispatch_price.assert_awaited_once_with("NSW1")
+        mock_db.get_latest_predispatch_is_price.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_predispatch_source_reads_30min_run(self):
+        response, mock_db = await self._get({"region": "NSW1", "source": "predispatch"})
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["source"] == "predispatch"
+        assert body["run_datetime"] == "2026-12-04T11:30:00"
+        assert body["data"][0]["rrp"] == 1306.0
+        mock_db.get_latest_predispatch_is_price.assert_awaited_once_with("NSW1")
+        mock_db.get_latest_predispatch_price.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_unknown_source_rejected(self):
+        response, _ = await self._get({"region": "NSW1", "source": "p5min"})
+        assert response.status_code == 422
