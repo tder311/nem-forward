@@ -33,6 +33,7 @@ function ForecastPage({ darkMode }) {
   const [region, setRegion] = useState('NSW1');
   const [forecast, setForecast] = useState([]);
   const [pd, setPd] = useState([]);
+  const [pdNow, setPdNow] = useState([]);
   const [meta, setMeta] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -58,13 +59,15 @@ function ForecastPage({ darkMode }) {
       setForecast([]);
       setMeta(null);
     }
-    // Pre-dispatch overlay is best-effort — absence shouldn't break the page.
-    try {
-      const r = await api.get('/api/predispatch/prices', { params: { region } });
-      setPd(r.data.data || []);
-    } catch {
-      setPd([]);
-    }
+    // Pre-dispatch overlays are best-effort — absence shouldn't break the page.
+    const fetchPd = (source) =>
+      api
+        .get('/api/predispatch/prices', { params: { region, source } })
+        .then((r) => r.data.data || [])
+        .catch(() => []);
+    const [pd7day, pdLatest] = await Promise.all([fetchPd('pd7day'), fetchPd('predispatch')]);
+    setPd(pd7day);
+    setPdNow(pdLatest);
     setLoading(false);
   }, [region]);
 
@@ -131,10 +134,12 @@ function ForecastPage({ darkMode }) {
   const fp90 = forecast.map((d) => d.p90);
   const px = pd.map((d) => new Date(d.interval_datetime));
   const pyTrue = pd.map((d) => d.rrp);
+  const nx = pdNow.map((d) => new Date(d.interval_datetime));
+  const nyTrue = pdNow.map((d) => d.rrp);
 
   const allVals = hasBand
-    ? [...fy, ...pyTrue, ...fp10.filter((v) => v != null), ...fp90.filter((v) => v != null)]
-    : [...fy, ...pyTrue];
+    ? [...fy, ...pyTrue, ...nyTrue, ...fp10.filter((v) => v != null), ...fp90.filter((v) => v != null)]
+    : [...fy, ...pyTrue, ...nyTrue];
   const cap = allVals.length
     ? Math.min(CAP_MAX, Math.max(CAP_MIN, quantile(allVals, 0.98) * 1.15))
     : CAP_MIN;
@@ -193,27 +198,43 @@ function ForecastPage({ darkMode }) {
       line: { color: c.text2, width: 2, dash: 'dot', shape: 'hv' },
       hovertemplate: '%{x|%a %d %b %H:%M}<br>PD7Day: $%{customdata:.0f}/MWh<extra></extra>',
     });
+  }
 
-    // Markers for pre-dispatch intervals clipped at the cap (e.g. VOLL).
-    const clipIdx = pyTrue.map((v, i) => (v > cap ? i : -1)).filter((i) => i >= 0);
-    if (clipIdx.length) {
-      plotData.push({
-        x: clipIdx.map((i) => px[i]),
-        y: clipIdx.map(() => cap),
-        customdata: clipIdx.map((i) => pyTrue[i]),
-        type: 'scatter',
-        mode: 'markers',
-        name: 'PD spike (clipped)',
-        marker: { color: c.danger, symbol: 'triangle-up', size: 10 },
-        hovertemplate: '%{x|%a %d %b %H:%M}<br>Pre-dispatch: $%{customdata:.0f}/MWh (clipped)<extra></extra>',
-      });
-    }
+  if (pdNow.length) {
+    plotData.push({
+      x: nx,
+      y: nyTrue.map(clamp),
+      customdata: nyTrue,
+      type: 'scatter',
+      mode: 'lines',
+      name: 'AEMO pre-dispatch (latest 30-min run)',
+      line: { color: c.warn, width: 2.5, shape: 'hv' },
+      hovertemplate: '%{x|%a %d %b %H:%M}<br>Pre-dispatch: $%{customdata:.0f}/MWh<extra></extra>',
+    });
+  }
+
+  // Mark pre-dispatch intervals above the y-axis cap (e.g. VOLL). No hover: each line's
+  // hover already shows the unclipped price.
+  const clippedX = [
+    [px, pyTrue],
+    [nx, nyTrue],
+  ].flatMap(([xs, ys]) => ys.flatMap((v, i) => (v > cap ? [xs[i]] : [])));
+  if (clippedX.length) {
+    plotData.push({
+      x: clippedX,
+      y: clippedX.map(() => cap),
+      type: 'scatter',
+      mode: 'markers',
+      name: 'Above y-axis cap',
+      marker: { color: c.danger, symbol: 'triangle-up', size: 10 },
+      hoverinfo: 'skip',
+    });
   }
 
   const plotLayout = {
     ...base,
     title: {
-      text: `${region} — 7-day price forecast vs AEMO PD7Day`,
+      text: `${region} — 7-day price forecast vs AEMO pre-dispatch`,
       font: { size: 19, color: c.text },
     },
     xaxis: {

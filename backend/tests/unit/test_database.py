@@ -188,6 +188,30 @@ class TestLatestPredispatchPriceQuery:
         rows = await test_db.get_latest_predispatch_price('NOREGION')
         assert rows == []
 
+    @pytest.mark.asyncio
+    async def test_pd7day_and_predispatch_tables_stay_separate(self, test_db):
+        pd7day = pd.DataFrame([{
+            'run_datetime': datetime(2026, 12, 4, 4, 0),
+            'interval_datetime': datetime(2026, 12, 4, 18, 30),
+            'regionid': 'NSW1',
+            'rrp': 17000.0,
+        }])
+        current = pd.DataFrame([
+            {'run_datetime': datetime(2026, 12, 4, 11, 0), 'interval_datetime': datetime(2026, 12, 4, 18, 30),
+             'regionid': 'NSW1', 'rrp': 900.0},
+            {'run_datetime': datetime(2026, 12, 4, 11, 30), 'interval_datetime': datetime(2026, 12, 4, 18, 30),
+             'regionid': 'NSW1', 'rrp': 1306.0},
+        ])
+        await seed.insert_predispatch_price(test_db, pd7day)
+        await seed.insert_predispatch_price(test_db, current, table='predispatch_is_price')
+
+        pd7_rows = await test_db.get_latest_predispatch_price('NSW1')
+        is_rows = await test_db.get_latest_predispatch_is_price('NSW1')
+
+        assert [r['rrp'] for r in pd7_rows] == [pytest.approx(17000.0)]
+        assert [r['rrp'] for r in is_rows] == [pytest.approx(1306.0)]
+        assert is_rows[0]['run_datetime'] == datetime(2026, 12, 4, 11, 30)
+
 
 class TestForecastHistoryInsert:
     """Tests for insert_forecast_history method.

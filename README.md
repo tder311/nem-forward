@@ -27,9 +27,10 @@ Three services share one Postgres database, split by table:
 |---|---|---|
 | `nem-ingestion` | all NEMWEB market-data tables (`price_data`, `pdpasa_data`, `stpasa_data`, `predispatch_price`, …) | — |
 | `nem-market-watch` | nothing | ingestion-owned tables |
-| **`nem-forward` (this repo)** | **`forecast_history`** | `pdpasa_data`, `stpasa_data`, `predispatch_price`, `price_data` |
+| **`nem-forward` (this repo)** | **`forecast_history`** | `pdpasa_data`, `stpasa_data`, `predispatch_price`, `predispatch_is_price`, `price_data` |
 
-This app **reads** `pdpasa_data`, `stpasa_data`, `predispatch_price`, and
+This app **reads** `pdpasa_data`, `stpasa_data`, `predispatch_price` (PD7Day),
+`predispatch_is_price` (30-min PREDISPATCH, chart overlay only), and
 `price_data` (all owned and written by `nem-ingestion`) to build forecasts
 and run the optimiser. It **writes only `forecast_history`** — the table
 that persists served forecasts — and owns that table's DDL:

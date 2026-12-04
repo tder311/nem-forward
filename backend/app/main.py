@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 import math
 import os
 import logging
@@ -242,13 +242,23 @@ async def forecast_status():
 
 
 @app.get("/api/predispatch/prices")
-async def get_predispatch_prices(region: str):
+async def get_predispatch_prices(
+    region: str,
+    source: Literal["pd7day", "predispatch"] = Query(
+        default="pd7day",
+        description="pd7day: AEMO PD7Day (~6-hourly, 7 days). "
+        "predispatch: regular 30-min PREDISPATCH (to end of next trading day).",
+    ),
+):
     """Latest AEMO pre-dispatch price (RRP) forecast for a region, for overlay."""
     region = region.upper()
     if region not in REGIONS:
         raise HTTPException(status_code=400, detail=f"Unknown region '{region}'.")
 
-    rows = await db.get_latest_predispatch_price(region)
+    if source == "predispatch":
+        rows = await db.get_latest_predispatch_is_price(region)
+    else:
+        rows = await db.get_latest_predispatch_price(region)
 
     def iso(v):
         return v.isoformat() if hasattr(v, "isoformat") else v
@@ -256,10 +266,11 @@ async def get_predispatch_prices(region: str):
     data = [{"interval_datetime": iso(r["interval_datetime"]), "rrp": r["rrp"]} for r in rows]
     return {
         "region": region,
+        "source": source,
         "data": data,
         "count": len(data),
         "run_datetime": iso(rows[0]["run_datetime"]) if rows else None,
-        "message": f"Latest pre-dispatch price forecast for {region} ({len(data)} intervals)",
+        "message": f"Latest {source} price forecast for {region} ({len(data)} intervals)",
     }
 
 
